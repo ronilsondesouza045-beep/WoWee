@@ -1,0 +1,117 @@
+name: Windows (thin client)
+
+# A portable Windows build, for testing the streaming client against a bridge
+# without installing anything. Same toolchain and dependency list as the
+# windows job in build.yml; only the packaging differs - a zip of the runnable
+# tree instead of an NSIS installer.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - thin-client
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Build portable (windows-x86-64)
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        submodules: true
+
+    - name: Set up MSYS2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: false
+        cache: false
+
+    # Installed here rather than through the action's install list: one slow
+    # mirror otherwise reads as a broken build, and this can retry.
+    - name: Install dependencies with mirror retry
+      shell: msys2 {0}
+      run: |
+        packages=(
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-ninja
+          mingw-w64-ucrt-x86_64-pkgconf
+          mingw-w64-ucrt-x86_64-sdl3
+          mingw-w64-ucrt-x86_64-glm
+          mingw-w64-ucrt-x86_64-openssl
+          mingw-w64-ucrt-x86_64-zlib
+          mingw-w64-ucrt-x86_64-ffmpeg
+          mingw-w64-ucrt-x86_64-unicorn
+          mingw-w64-ucrt-x86_64-vulkan-loader
+          mingw-w64-ucrt-x86_64-vulkan-headers
+          mingw-w64-ucrt-x86_64-shaderc
+          mingw-w64-ucrt-x86_64-libtommath
+          mingw-w64-ucrt-x86_64-libtomcrypt
+          git
+        )
+        for attempt in 1 2 3; do
+          if pacman -S --noconfirm --needed "${packages[@]}"; then
+            exit 0
+          fi
+          echo "MSYS2 package download failed on attempt ${attempt}; retrying..."
+          sleep $((attempt * 10))
+        done
+        exit 1
+
+    - name: Build StormLib from source
+      shell: msys2 {0}
+      run: |
+        git clone --depth 1 https://github.com/ladislav-zezula/StormLib.git /tmp/StormLib
+        cmake -S /tmp/StormLib -B /tmp/StormLib/build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX="$MINGW_PREFIX" \
+          -DBUILD_SHARED_LIBS=OFF
+        cmake --build /tmp/StormLib/build --parallel $(nproc)
+        cmake --install /tmp/StormLib/build
+
+    - name: Configure
+      shell: msys2 {0}
+      run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+    # The client and its extractor. The editor and the asset GUI are not part
+    # of what a player runs.
+    - name: Build
+      shell: msys2 {0}
+      run: |
+        cmake --build build --target wowee --parallel $(nproc)
+        cmake --build build --target asset_extract --parallel $(nproc)
+
+    - name: Stage the portable tree
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        test -x build/bin/wowee.exe
+        mkdir -p stage
+        cp build/bin/wowee.exe stage/
+        # Every DLL the client needs and no Windows one.
+        ldd build/bin/wowee.exe \
+          | awk '/=> \// { print $3 }' \
+          | grep -iv '^/c/Windows' \
+          | xargs -I{} sh -c 'cp -n "{}" stage/ 2>/dev/null || true'
+        # Shaders are compiled into the source tree by the build; the working
+        # directory is where both of these are looked for.
+        cp -r assets stage/assets
+        cp -r Data stage/Data
+        if [ -d build/bin/assets ]; then cp -r build/bin/assets/. stage/assets/; fi
+        if [ -f build/bin/asset_extract.exe ]; then cp build/bin/asset_extract.exe stage/; fi
+        # Proof that the shaders the client opens by name are in the zip.
+        test -f stage/assets/shaders/character.vert.spv
+
+    - name: Upload portable zip
+      uses: actions/upload-artifact@v7
+      with:
+        name: wowee-thin-windows-x86-64
+        path: stage
+        if-no-files-found: error

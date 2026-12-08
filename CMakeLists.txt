@@ -631,6 +631,7 @@ set(WOWEE_SOURCES
     src/core/config_paths.cpp
     src/core/frame_pacer.cpp
     src/core/https_get.cpp
+    src/core/http_download.cpp
     src/core/update_check.cpp
 
     # Math
@@ -725,6 +726,7 @@ set(WOWEE_SOURCES
     src/pipeline/asset_inventory.cpp
     src/pipeline/asset_manifest.cpp
     src/pipeline/loose_file_reader.cpp
+    src/pipeline/remote_assets.cpp
     src/pipeline/m2_loader.cpp
     src/pipeline/wmo_loader.cpp
     src/pipeline/adt_loader.cpp
@@ -2376,6 +2378,7 @@ add_executable(wowee_editor
     src/pipeline/asset_inventory.cpp
     src/pipeline/asset_manifest.cpp
     src/pipeline/loose_file_reader.cpp
+    src/pipeline/remote_assets.cpp
     src/pipeline/m2_loader.cpp
     src/pipeline/wmo_loader.cpp
     src/pipeline/adt_loader.cpp
@@ -2580,6 +2583,8 @@ target_link_libraries(wowee_editor PRIVATE
     Vulkan::Vulkan
     Threads::Threads
     ZLIB::ZLIB
+    OpenSSL::SSL
+    OpenSSL::Crypto
     ${CMAKE_DL_LIBS}
     imgui
     vk-bootstrap

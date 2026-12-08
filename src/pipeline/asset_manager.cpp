@@ -1,6 +1,7 @@
 #include "pipeline/asset_manager.hpp"
 #include "pipeline/base_fallback.hpp"
 #include "pipeline/dds_loader.hpp"
+#include "pipeline/remote_assets.hpp"
 #include "core/logger.hpp"
 #include "core/memory_monitor.hpp"
 #include "core/profiler.hpp"
@@ -65,10 +66,27 @@ bool AssetManager::initialize(const std::string& dataPath_) {
 
     setupFileCacheBudget();
 
+    // A bridge turns an extraction into a cache: the manifest says what can be
+    // opened, and a read for something not yet on disk goes and gets it. The
+    // first launch on a phone is one small manifest instead of twelve
+    // gigabytes, and the tree fills in as the player moves through the game.
+    RemoteAssets::Config remoteConfig;
+    if (RemoteAssets::configure(dataPath, remoteConfig)) {
+        remote_ = std::make_unique<RemoteAssets>(remoteConfig);
+        LOG_INFO("Asset streaming from ", remoteConfig.baseUrl,
+                 " (", remoteConfig.concurrency, " parallel fetches)");
+        remote_->refreshManifest();
+    }
+
     std::string manifestPath = dataPath + "/manifest.json";
     if (!std::filesystem::exists(manifestPath)) {
         LOG_ERROR("manifest.json not found in: ", dataPath);
-        LOG_ERROR("Run asset_extract to extract MPQ archives first");
+        if (remote_ != nullptr) {
+            LOG_ERROR("The asset bridge did not serve one either. Check WOWEE_DATA_URL");
+            remote_.reset();
+        } else {
+            LOG_ERROR("Run asset_extract to extract MPQ archives first");
+        }
         return false;
     }
 
@@ -83,13 +101,23 @@ bool AssetManager::initialize(const std::string& dataPath_) {
 
     initialized = true;
     LOG_INFO("Asset manager initialized: ", manifest_.getEntryCount(),
-             " files indexed (file cache: ", fileCacheBudget / (1024 * 1024), " MB)");
+             " files indexed (file cache: ", fileCacheBudget / (1024 * 1024), " MB)",
+             remote_ ? ", streaming on demand" : "");
     return true;
 }
 
 bool AssetManager::switchDataPath(const std::string& newDataPath) {
     if (newDataPath.empty()) return false;
     if (initialized && newDataPath == dataPath) return true;
+
+    // The bridge serves one tree. Switching to an expansion's overlay would
+    // leave the manifest describing files the bridge never offered, so the
+    // switch is refused rather than half-applied.
+    if (remote_ != nullptr) {
+        LOG_INFO("Asset streaming is active; keeping the bridge's tree instead of ",
+                 newDataPath);
+        return false;
+    }
 
     const std::string manifestPath = newDataPath + "/manifest.json";
     AssetManifest nextManifest;
@@ -157,8 +185,12 @@ void AssetManager::shutdown() {
         LOG_INFO("File cache stats: ", fileCacheHits, " hits, ", fileCacheMisses, " misses (",
                  static_cast<int>(hitRate), "% hit rate), ", fileCacheTotalBytes / 1024 / 1024, " MB cached");
     }
+    if (remote_) {
+        LOG_INFO(remote_->describe());
+    }
 
     clearCache();
+    remote_.reset();
     initialized = false;
 }
 
@@ -354,6 +386,16 @@ std::string AssetManager::resolveSidecarPath(const std::string& normalizedPath,
     std::string fsPath = resolveFile(normalizedPath);
     if (!fsPath.empty() && fsPath.size() >= 4) {
         std::string candidate = fsPath.substr(0, fsPath.size() - 4) + extension;
+        // On a sparse tree the sidecar is a second file the bridge has to be
+        // asked for by name; it has an entry of its own when the extractor saw
+        // one, and no entry at all when it did not.
+        if (remote_) {
+            const std::string sidecarWowPath =
+                normalizedPath.substr(0, normalizedPath.size() - 4) + extension;
+            if (const auto* entry = manifest_.lookup(sidecarWowPath); entry != nullptr) {
+                remote_->ensureFile(entry->filesystemPath, candidate, entry->size, entry->crc32);
+            }
+        }
         if (LooseFileReader::fileExists(candidate)) return candidate;
     }
 
@@ -718,6 +760,18 @@ std::vector<uint8_t> AssetManager::readFile(const std::string& path) const {
     std::string fsPath = resolveFile(normalized);
     if (fsPath.empty()) {
         return {};
+    }
+
+    // A sparse tree: the manifest says the file exists, the disk may not have
+    // it yet. This is the one place the client waits on the network, and it is
+    // off the render thread by construction - texture, model, terrain and DBC
+    // loads all arrive here from their own threads.
+    if (remote_) {
+        if (const auto* entry = manifest_.lookup(normalized); entry != nullptr) {
+            if (!remote_->ensureFile(entry->filesystemPath, fsPath, entry->size, entry->crc32)) {
+                return {};
+            }
+        }
     }
 
     auto data = LooseFileReader::readFile(fsPath);

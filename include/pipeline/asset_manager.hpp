@@ -16,6 +16,8 @@
 namespace wowee {
 namespace pipeline {
 
+class RemoteAssets;
+
 /**
  * AssetManager - Unified interface for loading WoW assets
  *
@@ -24,6 +26,11 @@ namespace pipeline {
  * for HD textures, custom content, or mod overrides.
  * Use the asset_extract tool to extract MPQ archives first.
  * All reads are fully parallel (no serialization mutex needed).
+ *
+ * When WOWEE_DATA_URL (or <dataPath>/remote.cfg) names a bridge, the tree is
+ * allowed to be incomplete: a read for a file that is not on disk blocks until
+ * it arrives, and the file lands exactly where an extraction would have put
+ * it. See pipeline/remote_assets.hpp.
  */
 class AssetManager {
 public:
@@ -55,6 +62,10 @@ public:
     [[nodiscard]] bool isInitialized() const { return initialized; }
     [[nodiscard]] const std::string& getDataPath() const { return dataPath; }
     [[nodiscard]] const AssetManifest& getManifest() const { return manifest_; }
+
+    /// True when assets are served on demand from a bridge rather than read
+    /// from a complete local tree.
+    [[nodiscard]] bool isStreaming() const { return remote_ != nullptr; }
 
     /**
      * Load a BLP texture
@@ -179,6 +190,10 @@ private:
     std::string dataPath;
     std::string expansionDataPath_;  // e.g. "Data/expansions/wotlk"
     std::string overridePath_;       // e.g. "Data/override"
+
+    // On-demand fetcher for an incomplete tree. Null unless a bridge is
+    // configured; every read path checks it before touching the disk.
+    std::unique_ptr<RemoteAssets> remote_;
 
     // Base manifest (loaded from dataPath/manifest.json)
     AssetManifest manifest_;
