@@ -1583,9 +1583,17 @@ if(WOWEE_ENABLE_ASAN)
 endif()
 
 # Release build optimizations
+#
+# WOWEE_LTO=OFF exists because GCC's LTO and LLVM's lld do not speak: lld reads
+# LLVM bitcode and cannot load GCC's LTO plugin, so every object built with
+# -flto arrives at the link as an opaque file with no symbols - main included,
+# which then reads as "undefined symbol: WinMain" from the GUI startup object.
+# A build that links with lld (much faster here, and the only linker that does
+# not freeze on this tree) has to turn this off.
+option(WOWEE_LTO "Link-time optimization in Release builds" ON)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT _ipo_supported OUTPUT _ipo_error)
-if(_ipo_supported)
+if(_ipo_supported AND WOWEE_LTO)
     set_property(TARGET wowee PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 endif()
 if(NOT MSVC)

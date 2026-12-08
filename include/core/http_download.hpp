@@ -33,6 +33,9 @@ struct HttpTransfer {
     int status = 0;
     uint64_t bytes = 0;
     std::string etag;
+    /// `Content-Encoding` as the server spelled it, lowercased. Empty for a
+    /// plain body. Only httpGetText asks for a compressed one.
+    std::string contentEncoding;
     std::string error;
 };
 
@@ -49,6 +52,11 @@ HttpTransfer httpDownloadFile(const std::string& url, const std::string& destPat
 
 /// GET `url` into memory, for small documents (the asset manifest). `maxBytes`
 /// caps the body so a hostile endpoint cannot exhaust memory.
+///
+/// Asks for gzip and inflates it. The manifest is 19 MB of JSON and 2.3 MB
+/// compressed, which on a phone is the difference between a cold start and a
+/// progress bar. A server that ignores the header answers plain, and that path
+/// is unchanged.
 HttpTransfer httpGetText(const std::string& url, std::string& out,
                          std::size_t maxBytes = 64u * 1024u * 1024u,
                          int timeoutSeconds = 60, int maxRedirects = 5,

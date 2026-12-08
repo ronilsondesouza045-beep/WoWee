@@ -7,6 +7,8 @@
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
+#include <zlib.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -286,7 +288,7 @@ bool resolveRedirect(const ParsedUrl& from, const std::string& location, std::st
 /// asset costs one buffer rather than 200 MB of heap.
 HttpTransfer perform(const std::string& url, const Sink& sink,
                      int timeoutSeconds, int maxRedirects, uint64_t maxBytes,
-                     const HeaderList& headers = {}) {
+                     const HeaderList& headers = {}, bool acceptGzip = false) {
     HttpTransfer result;
     std::string current = url;
 
@@ -302,7 +304,7 @@ HttpTransfer perform(const std::string& url, const Sink& sink,
             "Host: " + parsed.host + "\r\n"
             "User-Agent: wowee-thin/0.1\r\n"
             "Accept: */*\r\n"
-            "Accept-Encoding: identity\r\n"
+            "Accept-Encoding: " + (acceptGzip ? "gzip" : "identity") + "\r\n"
             "Connection: close\r\n";
         for (const auto& header : headers) {
             if (header.first.empty()) continue;
@@ -380,6 +382,7 @@ HttpTransfer perform(const std::string& url, const Sink& sink,
         }
 
         result.etag = headerValue(headers, "etag");
+        result.contentEncoding = lower(headerValue(headers, "content-encoding"));
 
         // A conditional GET that the bridge answered from its own cache: the
         // caller's copy is still current and no body follows.
@@ -547,8 +550,57 @@ HttpTransfer httpGetText(const std::string& url, std::string& out,
             out.append(data, size);
             return true;
         },
-        timeoutSeconds, maxRedirects, maxBytes, headers);
-    if (!transfer.ok) out.clear();
+        timeoutSeconds, maxRedirects, maxBytes, headers, /*acceptGzip=*/true);
+    if (!transfer.ok) {
+        out.clear();
+        return transfer;
+    }
+    if (transfer.contentEncoding.find("gzip") == std::string::npos) return transfer;
+
+    // 19 MB of manifest arrives as 2.3 MB. Inflate into a second buffer at
+    // once; zlib cannot be told a maximum up front, so grow in one chunk steps
+    // and stop at maxBytes like the transfer above does.
+    std::string plain;
+    plain.reserve(out.size() * 8);
+    z_stream stream{};
+    if (inflateInit2(&stream, 15 + 32) != Z_OK) {  // +32: zlib and gzip headers
+        out.clear();
+        HttpTransfer failed = transfer;
+        failed.ok = false;
+        failed.error = "could not start the gzip decoder";
+        return failed;
+    }
+    stream.next_in = reinterpret_cast<Bytef*>(out.data());
+    stream.avail_in = static_cast<uInt>(out.size());
+    std::array<char, 65536> buffer{};
+    int status = Z_OK;
+    while (status == Z_OK) {
+        stream.next_out = reinterpret_cast<Bytef*>(buffer.data());
+        stream.avail_out = static_cast<uInt>(buffer.size());
+        status = inflate(&stream, Z_NO_FLUSH);
+        const std::size_t produced = buffer.size() - stream.avail_out;
+        if (produced > 0) {
+            if (maxBytes > 0 && plain.size() + produced > maxBytes) {
+                inflateEnd(&stream);
+                out.clear();
+                HttpTransfer failed = transfer;
+                failed.ok = false;
+                failed.error = "decompressed body larger than the cap";
+                return failed;
+            }
+            plain.append(buffer.data(), produced);
+        }
+        if (stream.avail_in == 0 && status == Z_OK && produced == 0) break;
+    }
+    inflateEnd(&stream);
+    if (status != Z_STREAM_END) {
+        out.clear();
+        HttpTransfer failed = transfer;
+        failed.ok = false;
+        failed.error = "gzip body ended early";
+        return failed;
+    }
+    out = std::move(plain);
     return transfer;
 }
 

@@ -208,9 +208,16 @@ void UIManager::loadInterfaceFont(const std::string& dataRoot,
     if (fontDir.empty()) {
         // Said out loud: the client still runs, in a face that is not the
         // game's, and nothing else reports why.
-        LOG_WARNING("No interface fonts under ", dataRoot,
-                    " - keeping the built-in face, so text will not look right");
-        return;
+        //
+        // A sparse tree has no fonts on disk until something asks for one.
+        // The manifest still lists them and addFromArchive below reads
+        // through the asset manager, which is the ask; only give up when
+        // there is no way to ask at all.
+        if (!assets || !assets->isStreaming()) {
+            LOG_WARNING("No interface fonts under ", dataRoot,
+                        " - keeping the built-in face, so text will not look right");
+            return;
+        }
     }
 
     // Built at a size above what the interface mostly asks for. A font string

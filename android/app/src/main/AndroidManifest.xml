@@ -16,7 +16,7 @@
         android:theme="@style/WoweeFullscreen"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
-        android:usesCleartextTraffic="false"
+        android:usesCleartextTraffic="${cleartextTraffic}"
         android:hasFragileUserData="true">
 
         <activity

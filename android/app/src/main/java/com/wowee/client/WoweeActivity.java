@@ -83,6 +83,21 @@ public class WoweeActivity extends SDLActivity {
             setEnv("WOWEE_FRAME_PROFILE", "1");
         }
 
+        // The bridge, when this build has one. The client reads it in
+        // AssetManager and only asks the network for a file the manifest lists
+        // and the disk does not have, so a tree that is already complete still
+        // runs entirely from disk with this set.
+        String bridge = StreamingMode.bridgeUrl();
+        if (bridge != null) {
+            setEnv("WOWEE_DATA_URL", bridge);
+            String token = StreamingMode.token();
+            if (!token.isEmpty()) {
+                setEnv("WOWEE_DATA_TOKEN", token);
+            }
+            setEnv("WOWEE_DATA_CONCURRENCY", StreamingMode.concurrency());
+            Log.i(TAG, "streaming assets from " + bridge);
+        }
+
         setEnv("WOWEE_RESOURCE_ROOT", root.getAbsolutePath());
         setEnv("WOW_DATA_PATH", data.getAbsolutePath());
         setEnv("WOWEE_CONFIG_ROOT", new File(root, "config").getAbsolutePath());

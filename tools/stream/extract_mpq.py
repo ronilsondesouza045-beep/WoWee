@@ -111,9 +111,13 @@ def load_profile(name: str) -> dict:
         return json.load(handle)["profiles"][name]
 
 
-def build_filter(profile: dict, maps: list[str] | None):
+def build_filter(profile: dict, maps: list[str] | None,
+                 extra_include: list[str] | None = None,
+                 extra_exclude: list[str] | None = None):
     include = [compile_pattern(p) for p in profile.get("include", [])]
     exclude = [compile_pattern(p) for p in profile.get("exclude", [])]
+    include.extend(compile_pattern(p) for p in (extra_include or []))
+    exclude.extend(compile_pattern(p) for p in (extra_exclude or []))
     wanted_maps = None
     if maps and not any(m.strip().lower() == "all" for m in maps):
         wanted_maps = [compile_pattern("terrain/maps/%s/**" % m.strip().lower())
@@ -275,13 +279,19 @@ def main() -> int:
                         help=argparse.SUPPRESS)
     parser.add_argument("--limit", type=int, default=None,
                         help="stop after N candidates; for a smoke test")
+    parser.add_argument("--include", action="append", default=[],
+                        metavar="GLOB",
+                        help="extra include pattern on top of the profile (repeatable)")
+    parser.add_argument("--exclude", action="append", default=[],
+                        metavar="GLOB",
+                        help="extra exclude pattern (repeatable)")
     parser.add_argument("--skip-repo-tables", action="store_true")
     args = parser.parse_args()
 
     profile = load_profile(args.profile)
     maps = args.maps.split(",") if args.maps else profile.get("default_maps")
     processes = max(1, min(args.processes or 1, 32))
-    keep = build_filter(profile, maps)
+    keep = build_filter(profile, maps, args.include, args.exclude)
     client = Path(args.client).expanduser().resolve()
     out = Path(args.out).expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)

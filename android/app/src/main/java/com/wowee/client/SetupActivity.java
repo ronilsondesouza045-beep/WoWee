@@ -68,6 +68,19 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // A streaming build has nothing to install. The client keeps a sparse
+        // tree that fills in as it reads, so there are no packs to download
+        // and no version to compare against - the whole setup screen would be
+        // an empty page with a button on it. Go straight to the game.
+        if (StreamingMode.enabled()) {
+            File data = GamePaths.dataDir(this);
+            GamePaths.ensureNoMedia(data);
+            startActivity(new Intent(this, WoweeActivity.class));
+            finish();
+            return;
+        }
+
         setContentView(R.layout.activity_setup);
         progress = findViewById(R.id.setup_progress);
         status = findViewById(R.id.setup_status);

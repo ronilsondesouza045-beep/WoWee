@@ -50,6 +50,24 @@ if (dataBaseUrl == null || dataBaseUrl.trim().isEmpty()) {
 }
 dataBaseUrl = dataBaseUrl.trim().replace('\\', '\\\\').replace('"', '\\"')
 
+// The asset bridge. Set, the APK stops installing game data and streams it
+// instead; unset, it behaves exactly as before. Separate from the URL above on
+// purpose - that one publishes version.json and pack zips, this one publishes
+// manifest.json and one file per request.
+def bridgeUrl = System.getenv('WOWEE_BRIDGE_URL')
+if (bridgeUrl == null || bridgeUrl.trim().isEmpty()) {
+    def property = project.findProperty('wowee.bridgeUrl')
+    bridgeUrl = property != null ? property.toString() : ''
+}
+bridgeUrl = bridgeUrl.trim().replace('\\', '\\\\').replace('"', '\\"')
+
+def bridgeToken = System.getenv('WOWEE_BRIDGE_TOKEN')
+if (bridgeToken == null) {
+    def property = project.findProperty('wowee.bridgeToken')
+    bridgeToken = property != null ? property.toString() : ''
+}
+bridgeToken = bridgeToken.trim().replace('\\', '\\\\').replace('"', '\\"')
+
 // The same payload the desktop and macOS releases ship: assets/ without the
 // original music, and the git-tracked Data JSONs. Game data is not here - the
 // player extracts that from their own install and copies it in.
@@ -96,6 +114,13 @@ android {
         versionCode gitVersionCode
         versionName gitVersion
         buildConfigField "String", "DATA_BASE_URL", "\"${dataBaseUrl}\""
+        buildConfigField "String", "BRIDGE_URL", "\"${bridgeUrl}\""
+        buildConfigField "String", "BRIDGE_TOKEN", "\"${bridgeToken}\""
+
+        // A bridge on a LAN is plain http and Android refuses cleartext by
+        // default. Allowed only when that is the URL this build was given;
+        // an https bridge keeps the platform default.
+        manifestPlaceholders = [cleartextTraffic: bridgeUrl.startsWith('http://') ? 'true' : 'false']
 
         externalNativeBuild {
             cmake {

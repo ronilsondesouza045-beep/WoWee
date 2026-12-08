@@ -86,6 +86,7 @@
 #include "game/packet_parsers.hpp"
 #include "pipeline/asset_inventory.hpp"
 #include "pipeline/asset_manager.hpp"
+#include "pipeline/remote_assets.hpp"
 #include "pipeline/dbc_layout.hpp"
 #include "pipeline/spell_icon_paths.hpp"
 
@@ -398,6 +399,27 @@ bool Application::initialize() {
     }
 #endif
 
+    // A bridge makes an empty data directory a valid install, but three things
+    // below decide whether this is one by looking at the tree on disk: the
+    // inventory, the font probe and the first-run gate. Configure it first, so
+    // the expansion directories can be laid out before syncClientTables runs -
+    // that copy only fills expansions that already have a directory, and a
+    // sparse tree starts with none.
+    pipeline::RemoteAssets::Config streamConfig;
+    const bool streaming = pipeline::RemoteAssets::configure(dataPath, streamConfig);
+    if (streaming) {
+        std::error_code ec;
+        const std::filesystem::path source = std::filesystem::path("Data") / "expansions";
+        for (std::filesystem::directory_iterator it(source, ec), end;
+             it != end && !ec; it.increment(ec)) {
+            std::error_code entryEc;
+            if (!it->is_directory(entryEc)) continue;
+            std::filesystem::create_directories(
+                std::filesystem::path(dataPath) / "expansions" / it->path().filename(),
+                entryEc);
+        }
+    }
+
     // The client's own expansion tables, into the extraction it is about to
     // read them from. Without this an extraction in the per-user directory -
     // where the asset builder writes one - had no expansion.json, so no
@@ -418,6 +440,17 @@ bool Application::initialize() {
     // Scan for available expansion profiles
     expansionRegistry_->initialize(dataPath);
 
+    if (streaming) {
+        pipeline::RemoteAssets bootstrap(streamConfig);
+        if (bootstrap.refreshManifest()) {
+            LOG_WARNING("Assets: streaming from ", streamConfig.baseUrl,
+                        " - files arrive as the client opens them");
+        } else {
+            LOG_WARNING("Assets: streaming from ", streamConfig.baseUrl,
+                        " is configured, but no manifest arrived and none is on disk");
+        }
+    }
+
     // Say what is actually installed, before anything tries to use it.
     //
     // With nothing extracted the client used to start anyway, report no
@@ -426,7 +459,7 @@ bool Application::initialize() {
     // returning nothing. None of it said there were no assets, and none of it
     // said where it had looked.
     assetInventory_ = pipeline::takeInventory(dataPath);
-    if (assetInventory_.anyUsable()) {
+    if (assetInventory_.anyUsable() || streaming) {
         // At the level these logs carry, because this is the line that answers
         // the most common question anyone asks of them. One per installed set,
         // and the sets nobody has built are not mentioned at all.

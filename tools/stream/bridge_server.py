@@ -216,6 +216,12 @@ class Handler(BaseHTTPRequestHandler):
         mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         gz_ok = (compress and not head_only and size > 1024
                  and "gzip" in self.headers.get("Accept-Encoding", ""))
+        body = None
+        if gz_ok:
+            # Compressed before the headers, not after: two Content-Length
+            # sends made every gzip response invalid (the first announced the
+            # uncompressed size and the second was ignored).
+            body = gzip.compress(path.read_bytes(), compresslevel=6)
         range_header = self.headers.get("Range")
         status = HTTPStatus.OK
         start, end = 0, size - 1
@@ -235,16 +241,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         if partial:
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
-        self.send_header("Content-Length", str(length))
-        if gz_ok:
+        if body is not None:
             # Only the manifest takes this path; assets are already compressed.
-            body = gzip.compress(path.read_bytes(), compresslevel=6)
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
             STATS.served(len(body), path.name)
             return
+        self.send_header("Content-Length", str(length))
         self.end_headers()
         if head_only:
             return
