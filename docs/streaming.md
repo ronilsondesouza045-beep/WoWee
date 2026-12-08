@@ -75,6 +75,25 @@ token=
 concurrency=8
 ```
 
+## 4. Reachable from anywhere, for free
+
+A quick Cloudflare tunnel needs no account and no card:
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8787
+```
+
+It prints one `https://<random>.trycloudflare.com` address; that is the bridge,
+and `WOWEE_DATA_URL` takes it as-is. Verified end to end: 19.5 MB of manifest
+arrives as 2.4 MB gzipped in about three seconds, and the client is on the
+login screen with 39 files and 28 MB on disk.
+
+Two things to know. The random hostname changes every time cloudflared starts,
+so bake it into a build only after it is stable, or set it at runtime on
+Android with `adb shell setprop debug.wowee.bridge https://...`. And it is a
+public URL: start the bridge with `--token` before you hand it out, or the
+whole 28 GB is open to whoever finds the hostname.
+
 Android:
 
 ```bash
@@ -84,6 +103,11 @@ WOWEE_BRIDGE_URL=http://192.168.0.10:8787 ./gradlew assembleRelease
 The APK then skips the setup screen entirely — there are no packs to install —
 and streams from that address. `adb shell setprop debug.wowee.bridge
 http://other-host:8787` overrides it without a rebuild.
+
+TLS on Windows: the client copies the machine's ROOT certificate store into
+the TLS context before adding OpenSSL's default paths, because a stock Windows
+box has no `/etc/ssl/certs` and every https bridge otherwise failed with
+"certificate verify failed".
 
 ## What the client does with a miss
 
