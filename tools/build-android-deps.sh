@@ -39,9 +39,29 @@ PREFIX="$WORK/$ABI"
 mkdir -p "$WORK"
 
 HOST_TAG=linux-x86_64
-case "$(uname -s)" in Darwin) HOST_TAG=darwin-x86_64 ;; esac
+case "$(uname -s)" in
+    Darwin) HOST_TAG=darwin-x86_64 ;;
+    # MSYS2 and Git Bash report MINGW*/MSYS*; without this the script looked
+    # for a linux NDK that a Windows SDK does not ship.
+    MINGW*|MSYS*) HOST_TAG=windows-x86_64 ;;
+esac
 export ANDROID_NDK_ROOT="$NDK"
-export PATH="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin:$PATH"
+BIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin"
+export PATH="$BIN:$PATH"
+
+# NDK 28 ships no `aarch64-linux-android-gcc` shim, and OpenSSL's
+# android-$ARCH targets still ask for one. Handing Configure the clang driver
+# for the API level is what that shim used to be.
+case "$ABI" in
+    arm64-v8a)   TRIPLE=aarch64-linux-android ;;
+    armeabi-v7a) TRIPLE=armv7a-linux-androideabi ;;
+    x86_64)      TRIPLE=x86_64-linux-android ;;
+esac
+export CC="$BIN/$TRIPLE$API-clang"
+export CXX="$BIN/$TRIPLE$API-clang++"
+export AR="$BIN/llvm-ar"
+export RANLIB="$BIN/llvm-ranlib"
+export STRIP="$BIN/llvm-strip"
 
 if [ -f "$PREFIX/lib/libcrypto.a" ]; then
     echo "OpenSSL already built: $PREFIX"

@@ -1616,7 +1616,12 @@ add_custom_command(TARGET wowee POST_BUILD
 
 # Symlink Data/ next to the executable so expansion profiles, opcode tables,
 # and other runtime data files are found when running from the build directory.
-if(NOT WIN32)
+#
+# Not on Android: the APK carries Data/ as assets and WoweeActivity unpacks it
+# into the app's data root before main() runs, so the symlink has no reader.
+# It also cannot be made - Windows refuses create_symlink without Developer
+# Mode or an elevated process, which failed the whole arm64 build here.
+if(NOT WIN32 AND NOT ANDROID)
     add_custom_command(TARGET wowee POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E create_symlink
             ${CMAKE_CURRENT_SOURCE_DIR}/Data
