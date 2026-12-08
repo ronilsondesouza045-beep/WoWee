@@ -9,6 +9,11 @@
 
 #include <zlib.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <wincrypt.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -26,6 +31,33 @@ namespace wowee::core {
 namespace {
 
 namespace fs = std::filesystem;
+
+#ifdef _WIN32
+/// Copy the machine's trusted roots into `ctx`. Windows has no bundle file;
+/// its roots live in the ROOT certificate store, which OpenSSL does not read.
+void addWindowsRootStore(SSL_CTX* ctx) {
+    HCERTSTORE store = CertOpenSystemStoreW(0, L"ROOT");
+    if (store == nullptr) return;
+    X509_STORE* trusted = SSL_CTX_get_cert_store(ctx);
+    if (trusted == nullptr) {
+        CertCloseStore(store, 0);
+        return;
+    }
+    PCCERT_CONTEXT cert = nullptr;
+    while ((cert = CertEnumCertificatesInStore(store, cert)) != nullptr) {
+        const unsigned char* der = cert->pbCertEncoded;
+        X509* parsed = d2i_X509(nullptr, &der, static_cast<long>(cert->cbCertEncoded));
+        if (parsed != nullptr) {
+            // A duplicate is reported as an error rather than ignored, and
+            // leaving it queued makes the next real failure look like this one.
+            X509_STORE_add_cert(trusted, parsed);
+            ERR_clear_error();
+            X509_free(parsed);
+        }
+    }
+    CertCloseStore(store, 0);
+}
+#endif
 
 struct ParsedUrl {
     bool tls = false;
@@ -169,6 +201,15 @@ public:
             return false;
         }
         SSL_CTX_set_verify(ctx_, SSL_VERIFY_PEER, nullptr);
+#ifdef _WIN32
+        // OpenSSL's default paths are the Unix ones. On a stock Windows box
+        // there is no /etc/ssl/certs, so this either failed outright or left a
+        // context that trusts nothing and reported it as "certificate verify
+        // failed" against a perfectly valid certificate. Windows keeps its
+        // roots in a certificate store, not a file, so they are copied in
+        // here. A machine that also has a bundle keeps it: both are added.
+        addWindowsRootStore(ctx_);
+#endif
         if (SSL_CTX_set_default_verify_paths(ctx_) != 1) {
             *error = "no trust store: " + sslError();
             return false;

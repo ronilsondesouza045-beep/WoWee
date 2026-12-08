@@ -2016,7 +2016,9 @@ if(TARGET wowee AND STORMLIB_LIBRARY AND STORMLIB_INCLUDE_DIR AND EXISTS ${IMGUI
             "-framework AppKit" "-framework UniformTypeIdentifiers")
     elseif(WIN32)
         target_sources(wowee PRIVATE tools/asset_manager/folder_picker_win.cpp)
-        target_link_libraries(wowee PRIVATE ole32 shell32)
+        # crypt32: the trusted root store, read by http_download so an https
+        # bridge is verified against the same roots every other program uses.
+        target_link_libraries(wowee PRIVATE ole32 shell32 crypt32)
     else()
         target_sources(wowee PRIVATE tools/asset_manager/folder_picker_none.cpp)
     endif()
